@@ -1,0 +1,12 @@
+name: artfulfam
+root: ~/work/artfulfam
+
+windows:
+  - servers:
+      layout: even-horizontal
+      panes:
+        - frontend: PORT=3300 pnpm dev
+        - search: pnpm search:dev
+  - code:
+      panes:
+        - claude

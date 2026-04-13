@@ -1,0 +1,17 @@
+name: coffee
+root: ~/work/coffee
+
+windows:
+  - servers:
+      layout: even-horizontal
+      panes:
+        - frontend: npm run dev
+        - docker: docker compose up
+  - code:
+      panes:
+        - claude
+
+hooks:
+  post:
+    # Split the right pane (docker) horizontally and run convex dev
+    - tmux split-window -t coffee:servers.2 -v -c ~/work/coffee "npx convex dev"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Combine running tmux sessions + tmuxinator project templates, deduplicate
+selected=$(
+    (
+        tmux list-sessions -F '#S' 2>/dev/null
+        tmuxinator list -n 2>/dev/null | tail -n +2 | tr ' ' '\n' | sed '/^$/d'
+    ) | sort -u | fzf --prompt="session> " --height=40% --reverse
+) || exit 0
+
+# If it's already a running session, switch/attach to it
+if tmux has-session -t="$selected" 2>/dev/null; then
+    if [[ -z "${TMUX:-}" ]]; then
+        tmux attach -t "$selected"
+    else
+        tmux switch-client -t "$selected"
+    fi
+else
+    # Not running — start via tmuxinator if template exists, otherwise plain session
+    if tmuxinator list -n 2>/dev/null | grep -qw "$selected"; then
+        tmuxinator start "$selected"
+    else
+        tmux new-session -d -s "$selected" -c "$HOME/work/$selected"
+        if [[ -z "${TMUX:-}" ]]; then
+            tmux attach -t "$selected"
+        else
+            tmux switch-client -t "$selected"
+        fi
+    fi
+fi

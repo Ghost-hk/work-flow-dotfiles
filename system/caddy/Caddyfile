@@ -1,0 +1,27 @@
+# Local dev reverse proxy with HTTPS
+# Cert paths are populated by scripts/regenerate-certs.sh
+
+coffee.test {
+	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
+	reverse_proxy localhost:3100
+}
+
+doctana.test {
+	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
+	reverse_proxy localhost:3200
+}
+
+artfulfam.test {
+	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
+	reverse_proxy localhost:3300
+}
+
+convex.coffee.test {
+	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
+	reverse_proxy localhost:3210
+}
+
+convex-site.coffee.test {
+	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
+	reverse_proxy localhost:3211
+}

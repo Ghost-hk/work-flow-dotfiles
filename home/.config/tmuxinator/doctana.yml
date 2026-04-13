@@ -1,0 +1,11 @@
+name: doctana
+root: ~/work/doctana
+
+windows:
+  - servers:
+      layout: even-vertical
+      panes:
+        - all: pnpm dev
+  - code:
+      panes:
+        - claude

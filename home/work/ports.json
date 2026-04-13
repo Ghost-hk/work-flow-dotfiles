@@ -1,0 +1,22 @@
+{
+  "coffee": {
+    "domain": "coffee.test",
+    "frontend": 3100,
+    "convex": 3210,
+    "convex-site": 3211,
+    "convex-dashboard": 6791
+  },
+  "doctana": {
+    "domain": "doctana.test",
+    "frontend": 3200,
+    "api": 3210,
+    "admin": 3220,
+    "postgres": 3230,
+    "redis": 3240
+  },
+  "artfulfam": {
+    "domain": "artfulfam.test",
+    "frontend": 3300,
+    "meilisearch": 7700
+  }
+}
