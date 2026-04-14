@@ -359,9 +359,10 @@ regenerate_caddy() {
         -key-file /etc/caddy/certs/focus-cert-key.pem \
         "${domains[@]}"
 
-    # Build Caddy focus block
+    # Build Caddy focus block — Caddy requires spaces after commas
     local domain_list
-    domain_list=$(IFS=', '; echo "${domains[*]}")
+    domain_list=$(printf '%s, ' "${domains[@]}")
+    domain_list=${domain_list%, }  # Remove trailing ", "
 
     local focus_block
     focus_block="# FOCUS-BLOCK-START
