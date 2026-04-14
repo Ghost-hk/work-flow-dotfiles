@@ -47,6 +47,9 @@ flush_dns() {
     if [[ "$OS" == "mac" ]]; then
         dscacheutil -flushcache 2>/dev/null || true
         killall -HUP mDNSResponder 2>/dev/null || true
+    else
+        resolvectl flush-caches 2>/dev/null || true
+        systemd-resolve --flush-caches 2>/dev/null || true
     fi
 }
 
@@ -250,6 +253,7 @@ cmd_on() {
     spawn_timer "$seconds"
 
     echo "Focus mode ON — ${duration} minutes. Go build something."
+    echo "Tip: Close blocked site tabs in Chrome for immediate effect."
 }
 
 cmd_off() {
