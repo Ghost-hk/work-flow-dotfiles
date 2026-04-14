@@ -1,0 +1,435 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ── Config ──────────────────────────────────────────────────────────
+FOCUS_DIR="${HOME}/.config/focus"
+SITES_FILE="${FOCUS_DIR}/sites.txt"
+CTAS_FILE="${FOCUS_DIR}/ctas.txt"
+IMAGES_DIR="${FOCUS_DIR}/images"
+BLOCK_PAGE_DIR="${FOCUS_DIR}/block-page"
+PID_FILE="${FOCUS_DIR}/focus.pid"
+END_FILE="${FOCUS_DIR}/focus.end"
+HOSTS_BAK="${FOCUS_DIR}/hosts.bak"
+SESSION_JSON="${BLOCK_PAGE_DIR}/session.json"
+IMAGES_JSON="${BLOCK_PAGE_DIR}/images.json"
+CTAS_JSON="${BLOCK_PAGE_DIR}/ctas.json"
+TIMER_SCRIPT="${FOCUS_DIR}/.timer.sh"
+HOSTS_FILE="/etc/hosts"
+MARKER_START="# FOCUS-MODE-START"
+MARKER_END="# FOCUS-MODE-END"
+DEFAULT_DURATION=90
+
+# ── OS Detection ────────────────────────────────────────────────────
+OS="linux"
+case "$(uname -s)" in
+    Darwin) OS="mac" ;;
+esac
+
+# ── Helpers ─────────────────────────────────────────────────────────
+
+lock_hosts() {
+    if [[ "$OS" == "linux" ]]; then
+        sudo chattr +i "$HOSTS_FILE"
+    else
+        sudo chflags schg "$HOSTS_FILE"
+    fi
+}
+
+unlock_hosts() {
+    if [[ "$OS" == "linux" ]]; then
+        sudo chattr -i "$HOSTS_FILE" 2>/dev/null || true
+    else
+        sudo chflags noschg "$HOSTS_FILE" 2>/dev/null || true
+    fi
+}
+
+flush_dns() {
+    if [[ "$OS" == "mac" ]]; then
+        dscacheutil -flushcache 2>/dev/null || true
+        killall -HUP mDNSResponder 2>/dev/null || true
+    fi
+}
+
+is_active() {
+    [[ -f "$END_FILE" ]]
+}
+
+time_remaining() {
+    if ! is_active; then echo 0; return; fi
+    local end now remaining
+    end=$(cat "$END_FILE")
+    now=$(date +%s)
+    remaining=$((end - now))
+    if (( remaining < 0 )); then echo 0; else echo "$remaining"; fi
+}
+
+format_time() {
+    local total=$1
+    local mins=$(( total / 60 ))
+    local secs=$(( total % 60 ))
+    if (( mins > 0 )); then
+        printf "%dm %ds" "$mins" "$secs"
+    else
+        printf "%ds" "$secs"
+    fi
+}
+
+random_cta() {
+    if [[ -f "$CTAS_FILE" ]]; then
+        shuf -n 1 "$CTAS_FILE"
+    else
+        echo "Do 5 pushups"
+    fi
+}
+
+generate_manifests() {
+    # Symlink images dir into block-page so Caddy can serve them
+    ln -sfn "$IMAGES_DIR" "${BLOCK_PAGE_DIR}/images"
+
+    # Images manifest
+    if [[ -d "$IMAGES_DIR" ]] && compgen -G "${IMAGES_DIR}/*" > /dev/null 2>&1; then
+        local first=true
+        printf '[' > "$IMAGES_JSON"
+        for f in "$IMAGES_DIR"/*; do
+            [[ -f "$f" ]] || continue
+            if $first; then first=false; else printf ',' >> "$IMAGES_JSON"; fi
+            printf '"%s"' "$(basename "$f")" >> "$IMAGES_JSON"
+        done
+        printf ']' >> "$IMAGES_JSON"
+    else
+        echo '[]' > "$IMAGES_JSON"
+    fi
+
+    # CTAs manifest
+    if [[ -f "$CTAS_FILE" ]]; then
+        local first=true
+        printf '[' > "$CTAS_JSON"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ -z "$line" ]] && continue
+            if $first; then first=false; else printf ',' >> "$CTAS_JSON"; fi
+            printf '"%s"' "$line" >> "$CTAS_JSON"
+        done < "$CTAS_FILE"
+        printf ']' >> "$CTAS_JSON"
+    else
+        echo '[]' > "$CTAS_JSON"
+    fi
+}
+
+cleanup_runtime() {
+    rm -f "$PID_FILE" "$END_FILE" "$HOSTS_BAK"
+    rm -f "$SESSION_JSON" "$IMAGES_JSON" "$CTAS_JSON"
+    rm -f "${BLOCK_PAGE_DIR}/images"
+    rm -f "$TIMER_SCRIPT"
+}
+
+cleanup_hosts() {
+    unlock_hosts
+    if [[ "$OS" == "mac" ]]; then
+        sudo sed -i '' "/$MARKER_START/,/$MARKER_END/d" "$HOSTS_FILE"
+    else
+        sudo sed -i "/$MARKER_START/,/$MARKER_END/d" "$HOSTS_FILE"
+    fi
+    flush_dns
+}
+
+spawn_timer() {
+    local seconds=$1
+
+    # Build a self-contained cleanup script with all values baked in.
+    # Runs as root (via sudo nohup) so it can modify /etc/hosts.
+    {
+        echo '#!/usr/bin/env bash'
+        echo "sleep ${seconds}"
+        echo ""
+        # Remove immutability
+        if [[ "$OS" == "linux" ]]; then
+            echo "chattr -i '${HOSTS_FILE}' 2>/dev/null || true"
+        else
+            echo "chflags noschg '${HOSTS_FILE}' 2>/dev/null || true"
+        fi
+        # Remove focus entries from hosts
+        if [[ "$OS" == "mac" ]]; then
+            echo "sed -i '' '/${MARKER_START}/,/${MARKER_END}/d' '${HOSTS_FILE}'"
+            echo "dscacheutil -flushcache 2>/dev/null || true"
+            echo "killall -HUP mDNSResponder 2>/dev/null || true"
+        else
+            echo "sed -i '/${MARKER_START}/,/${MARKER_END}/d' '${HOSTS_FILE}'"
+        fi
+        # Remove runtime files
+        echo "rm -f '${PID_FILE}' '${END_FILE}' '${HOSTS_BAK}'"
+        echo "rm -f '${SESSION_JSON}' '${IMAGES_JSON}' '${CTAS_JSON}'"
+        echo "rm -f '${BLOCK_PAGE_DIR}/images'"
+        echo "rm -f '${TIMER_SCRIPT}'"
+    } > "$TIMER_SCRIPT"
+    chmod +x "$TIMER_SCRIPT"
+
+    sudo nohup "$TIMER_SCRIPT" > /dev/null 2>&1 &
+    echo $! > "$PID_FILE"
+    disown $! 2>/dev/null || true
+}
+
+# ── Crash Recovery ──────────────────────────────────────────────────
+
+check_recovery() {
+    if ! is_active; then return 0; fi
+
+    local remaining
+    remaining=$(time_remaining)
+
+    if (( remaining <= 0 )); then
+        echo "Found expired focus session. Cleaning up..."
+        cleanup_hosts
+        cleanup_runtime
+        echo "Done. Focus mode is off."
+        return 0
+    fi
+
+    # Session active — check if timer process is still alive
+    if [[ -f "$PID_FILE" ]]; then
+        local pid
+        pid=$(cat "$PID_FILE")
+        if kill -0 "$pid" 2>/dev/null; then
+            return 0  # Timer running, all good
+        fi
+    fi
+
+    # Timer died (e.g., reboot) — re-spawn for remaining time
+    echo "Focus session active ($(format_time "$remaining") left). Restarting timer..."
+    spawn_timer "$remaining"
+}
+
+# ── Commands ────────────────────────────────────────────────────────
+
+cmd_on() {
+    local duration=${1:-$DEFAULT_DURATION}
+
+    if is_active; then
+        local remaining
+        remaining=$(time_remaining)
+        if (( remaining > 0 )); then
+            echo "Focus mode already active. $(format_time "$remaining") remaining."
+            return 1
+        fi
+        # Expired but not cleaned up
+        cleanup_hosts
+        cleanup_runtime
+    fi
+
+    if [[ ! -f "$SITES_FILE" ]]; then
+        echo "Error: no sites.txt found at $SITES_FILE"
+        echo "Run 'focus setup' or create it manually."
+        return 1
+    fi
+
+    local seconds=$(( duration * 60 ))
+    local end_time=$(( $(date +%s) + seconds ))
+
+    # Backup hosts file
+    sudo cp "$HOSTS_FILE" "$HOSTS_BAK"
+
+    # Append blocked domains
+    {
+        echo "$MARKER_START"
+        while IFS= read -r domain || [[ -n "$domain" ]]; do
+            [[ -z "$domain" || "$domain" =~ ^# ]] && continue
+            echo "127.0.0.1 $domain"
+        done < "$SITES_FILE"
+        echo "$MARKER_END"
+    } | sudo tee -a "$HOSTS_FILE" > /dev/null
+
+    # Write session files for the block page
+    echo "$end_time" > "$END_FILE"
+    echo "{\"end\": ${end_time}}" > "$SESSION_JSON"
+    generate_manifests
+
+    # Lock hosts + flush DNS
+    lock_hosts
+    flush_dns
+
+    # Spawn background timer
+    spawn_timer "$seconds"
+
+    echo "Focus mode ON — ${duration} minutes. Go build something."
+}
+
+cmd_off() {
+    if ! is_active; then
+        echo "Focus mode is not active."
+        return 0
+    fi
+
+    local remaining
+    remaining=$(time_remaining)
+
+    if (( remaining > 0 )); then
+        echo "Nice try. $(format_time "$remaining") left. $(random_cta)."
+        return 1
+    fi
+
+    # Timer expired — kill it if still running, then clean up
+    if [[ -f "$PID_FILE" ]]; then
+        local pid
+        pid=$(cat "$PID_FILE")
+        sudo kill "$pid" 2>/dev/null || true
+    fi
+
+    cleanup_hosts
+    cleanup_runtime
+    echo "Focus mode OFF. Take a break!"
+}
+
+cmd_status() {
+    if ! is_active; then
+        echo "Focus mode is not active."
+        return 0
+    fi
+
+    local remaining
+    remaining=$(time_remaining)
+
+    if (( remaining <= 0 )); then
+        echo "Focus session expired. Sites are unblocking (or run 'focus off')."
+    else
+        echo "Focus mode active. $(format_time "$remaining") remaining."
+    fi
+}
+
+cmd_list() {
+    if [[ ! -f "$SITES_FILE" ]]; then
+        echo "No sites configured. Run: focus add <domain>"
+        return 0
+    fi
+    echo "Blocked sites:"
+    while IFS= read -r domain || [[ -n "$domain" ]]; do
+        [[ -z "$domain" || "$domain" =~ ^# ]] && continue
+        echo "  $domain"
+    done < "$SITES_FILE"
+}
+
+cmd_add() {
+    local domain=$1
+    if grep -qx "$domain" "$SITES_FILE" 2>/dev/null; then
+        echo "'$domain' is already in the block list."
+        return 1
+    fi
+    echo "$domain" >> "$SITES_FILE"
+    echo "Added '$domain'."
+    regenerate_caddy
+}
+
+cmd_remove() {
+    local domain=$1
+    if ! grep -qx "$domain" "$SITES_FILE" 2>/dev/null; then
+        echo "'$domain' is not in the block list."
+        return 1
+    fi
+    if [[ "$OS" == "mac" ]]; then
+        sed -i '' "\|^${domain}$|d" "$SITES_FILE"
+    else
+        sed -i "\|^${domain}$|d" "$SITES_FILE"
+    fi
+    echo "Removed '$domain'."
+    regenerate_caddy
+}
+
+cmd_setup() {
+    regenerate_caddy
+}
+
+# ── Caddy Integration ──────────────────────────────────────────────
+
+regenerate_caddy() {
+    local domains=()
+    while IFS= read -r domain || [[ -n "$domain" ]]; do
+        [[ -z "$domain" || "$domain" =~ ^# ]] && continue
+        domains+=("$domain")
+    done < "$SITES_FILE"
+
+    if (( ${#domains[@]} == 0 )); then
+        echo "No domains configured."
+        return 0
+    fi
+
+    # Generate TLS certs via mkcert
+    echo "Generating TLS certificates for ${#domains[@]} domains..."
+    sudo mkcert \
+        -cert-file /etc/caddy/certs/focus-cert.pem \
+        -key-file /etc/caddy/certs/focus-cert-key.pem \
+        "${domains[@]}"
+
+    # Build Caddy focus block
+    local domain_list
+    domain_list=$(IFS=', '; echo "${domains[*]}")
+
+    local focus_block
+    focus_block="# FOCUS-BLOCK-START
+${domain_list} {
+    tls /etc/caddy/certs/focus-cert.pem /etc/caddy/certs/focus-cert-key.pem
+    root * ${HOME}/.config/focus/block-page
+    file_server
+    try_files {path} /index.html
+}
+# FOCUS-BLOCK-END"
+
+    # Update /etc/caddy/Caddyfile
+    local caddyfile="/etc/caddy/Caddyfile"
+
+    if grep -q '# FOCUS-BLOCK-START' "$caddyfile" 2>/dev/null; then
+        # Remove old focus block
+        if [[ "$OS" == "mac" ]]; then
+            sudo sed -i '' '/# FOCUS-BLOCK-START/,/# FOCUS-BLOCK-END/d' "$caddyfile"
+        else
+            sudo sed -i '/# FOCUS-BLOCK-START/,/# FOCUS-BLOCK-END/d' "$caddyfile"
+        fi
+    fi
+
+    # Append new focus block
+    echo "" | sudo tee -a "$caddyfile" > /dev/null
+    echo "$focus_block" | sudo tee -a "$caddyfile" > /dev/null
+
+    # Reload Caddy
+    echo "Reloading Caddy..."
+    if sudo systemctl reload caddy 2>/dev/null; then
+        echo "Caddy reloaded."
+    else
+        echo "Warning: could not reload Caddy. Run: sudo systemctl restart caddy"
+    fi
+}
+
+# ── Usage ───────────────────────────────────────────────────────────
+
+usage() {
+    cat <<'USAGE'
+Usage: focus <command> [args]
+
+Commands:
+  on [minutes]     Start focus session (default: 90 min)
+  off              End session (only works after timer expires)
+  status           Show if active and time remaining
+  list             Show blocked sites
+  add <domain>     Add domain to block list
+  remove <domain>  Remove domain from block list
+  setup            Generate certs and update Caddy config
+USAGE
+}
+
+# ── Main ────────────────────────────────────────────────────────────
+
+check_recovery
+
+case "${1:-}" in
+    on)      cmd_on "${2:-}" ;;
+    off)     cmd_off ;;
+    status)  cmd_status ;;
+    list)    cmd_list ;;
+    add)
+        [[ -z "${2:-}" ]] && { echo "Usage: focus add <domain>"; exit 1; }
+        cmd_add "$2"
+        ;;
+    remove)
+        [[ -z "${2:-}" ]] && { echo "Usage: focus remove <domain>"; exit 1; }
+        cmd_remove "$2"
+        ;;
+    setup)   cmd_setup ;;
+    *)       usage ;;
+esac
