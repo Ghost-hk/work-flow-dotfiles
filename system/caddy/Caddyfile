@@ -25,3 +25,12 @@ convex-site.coffee.test {
 	tls /etc/caddy/certs/dev-cert.pem /etc/caddy/certs/dev-cert-key.pem
 	reverse_proxy localhost:3211
 }
+
+# FOCUS-BLOCK-START
+instagram.com,www.instagram.com,facebook.com,www.facebook.com,m.facebook.com,youtube.com,www.youtube.com,m.youtube.com,twitch.tv,www.twitch.tv {
+    tls /etc/caddy/certs/focus-cert.pem /etc/caddy/certs/focus-cert-key.pem
+    root * /home/dawdi/.config/focus/block-page
+    file_server
+    try_files {path} /index.html
+}
+# FOCUS-BLOCK-END
