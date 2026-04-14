@@ -350,9 +350,11 @@ regenerate_caddy() {
         return 0
     fi
 
-    # Generate TLS certs via mkcert
+    # Generate TLS certs via mkcert.
+    # Use sudo -E to preserve HOME so mkcert finds the user's CA root,
+    # not root's (which may not have the trusted CA installed).
     echo "Generating TLS certificates for ${#domains[@]} domains..."
-    sudo mkcert \
+    sudo -E mkcert \
         -cert-file /etc/caddy/certs/focus-cert.pem \
         -key-file /etc/caddy/certs/focus-cert-key.pem \
         "${domains[@]}"
@@ -418,7 +420,7 @@ USAGE
 check_recovery
 
 case "${1:-}" in
-    on)      cmd_on "${2:-}" ;;
+    on)      cmd_on ${2:+"$2"} ;;
     off)     cmd_off ;;
     status)  cmd_status ;;
     list)    cmd_list ;;
