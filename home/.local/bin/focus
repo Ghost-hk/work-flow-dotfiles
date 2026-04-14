@@ -358,6 +358,8 @@ regenerate_caddy() {
         -cert-file /etc/caddy/certs/focus-cert.pem \
         -key-file /etc/caddy/certs/focus-cert-key.pem \
         "${domains[@]}"
+    # Caddy runs as the caddy user — ensure it can read the certs
+    sudo chmod 644 /etc/caddy/certs/focus-cert.pem /etc/caddy/certs/focus-cert-key.pem
 
     # Build Caddy focus block — Caddy requires spaces after commas
     local domain_list
@@ -390,10 +392,12 @@ ${domain_list} {
     echo "" | sudo tee -a "$caddyfile" > /dev/null
     echo "$focus_block" | sudo tee -a "$caddyfile" > /dev/null
 
-    # Reload Caddy
+    # Reload Caddy (try reload first, fall back to restart)
     echo "Reloading Caddy..."
     if sudo systemctl reload caddy 2>/dev/null; then
         echo "Caddy reloaded."
+    elif sudo systemctl restart caddy 2>/dev/null; then
+        echo "Caddy restarted."
     else
         echo "Warning: could not reload Caddy. Run: sudo systemctl restart caddy"
     fi
