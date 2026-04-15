@@ -12,6 +12,7 @@ Personal dev workstation setup: tmux-based workflow with session persistence, Ta
 - **Hardened SSH** locked to Tailscale interface only, key-based authentication, no root login
 - **zsh** with oh-my-zsh, autosuggestions, syntax highlighting, and oh-my-posh prompt
 - **GNU Stow** for symlink-based dotfile management
+- **Focus mode** — CLI tool that hard-blocks distracting sites (IG, FB, YouTube, Twitch) during work sessions, replaces them with a motivational block page served by Caddy. See [Focus mode](#focus-mode-standalone).
 
 ## Workstation setup (Linux)
 
@@ -49,6 +50,66 @@ After setup:
    ```
    127.0.0.1  newproject.test
    ```
+
+## Focus mode (standalone)
+
+CLI tool that hard-blocks distracting sites during work sessions. Visiting a blocked site shows a motivational block page (via Caddy) with a countdown timer, a random image from your collection, and a physical exercise prompt ("Do 5 pushups", etc). `/etc/hosts` is made immutable (`chattr +i`) so even `sudo` can't undo the block until the timer expires.
+
+**Commands:**
+
+| Command | What it does |
+|---------|--------------|
+| `focus on [minutes]` | Start a session (default: 90 min) |
+| `focus off` | End session (only works after timer expires) |
+| `focus status` | Show time remaining |
+| `focus list` | Show blocked sites |
+| `focus add <domain>` | Add domain + regenerate Caddy certs/config |
+| `focus remove <domain>` | Remove domain + regenerate Caddy certs/config |
+| `focus setup` | Generate certs and update Caddyfile |
+
+Default blocked sites: Instagram, Facebook, YouTube (but not `music.youtube.com`), Twitch.
+
+### Prerequisites
+
+- Linux (Ubuntu/Debian tested) or macOS
+- `bash`, `sudo`
+- [Caddy](https://caddyserver.com/) v2.x running as a systemd service (`/etc/caddy/Caddyfile`)
+- [mkcert](https://github.com/FiloSottile/mkcert) installed and CA trusted (`mkcert -install`)
+
+### Standalone install
+
+```bash
+git clone https://github.com/Ghost-hk/work-flow-dotfiles.git /tmp/dotfiles
+
+# Install the CLI + config
+mkdir -p ~/.local/bin ~/.config/focus/images
+cp /tmp/dotfiles/home/.local/bin/focus ~/.local/bin/focus
+chmod +x ~/.local/bin/focus
+cp /tmp/dotfiles/home/.config/focus/sites.txt ~/.config/focus/
+cp /tmp/dotfiles/home/.config/focus/ctas.txt ~/.config/focus/
+cp -r /tmp/dotfiles/home/.config/focus/block-page ~/.config/focus/
+
+# Let Caddy (running as the 'caddy' user) traverse your home to reach the block page
+chmod 711 ~ ~/.config
+
+# Generate Caddy TLS certs + add the focus route block to /etc/caddy/Caddyfile
+focus setup
+
+# Ensure ~/.local/bin is in your PATH (if not already)
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc  # or ~/.bashrc
+```
+
+### Add motivational images
+
+Drop any image files (png/jpg/webp) into `~/.config/focus/images/`. They're picked at random when a blocked site loads. If the directory is empty, the block page hides the image section.
+
+### Customize exercise prompts
+
+Edit `~/.config/focus/ctas.txt` — one prompt per line. Used both on the block page and when you try `focus off` before the timer expires.
+
+### Chrome tip
+
+Chrome caches DNS internally. After `focus on`, close any open tabs for the blocked sites so Chrome does a fresh DNS lookup. If you want faster DNS propagation generally, turn off `chrome://settings/security` → "Use secure DNS".
 
 ## Client setup (connecting from Mac / Linux / Windows WSL)
 
@@ -167,7 +228,12 @@ work-flow-dotfiles/
 │   │   │   └── artfulfam.yml
 │   │   └── ghostty/config         # Ghostty terminal theme
 │   ├── .local/bin/
-│   │   └── tmux-sessionizer       # Fuzzy session switcher (fzf)
+│   │   ├── tmux-sessionizer       # Fuzzy session switcher (fzf)
+│   │   └── focus                  # Focus mode CLI (site blocker)
+│   ├── .config/focus/             # Focus mode config + block page
+│   │   ├── sites.txt              # Blocked domains
+│   │   ├── ctas.txt               # Exercise prompts
+│   │   └── block-page/            # Static HTML block page
 │   ├── .zshrc                     # Shell configuration
 │   └── work/
 │       ├── ports.json             # Machine-readable port allocations
